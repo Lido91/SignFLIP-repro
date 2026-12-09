@@ -203,9 +203,9 @@ CSLR / ISLR 迁移（Table 5、6）作为后续扩展，暂不做。
 | CPU / 内存 | 128 核，566 GB |
 | 磁盘 | `/` 剩 176 GB（90%）；`/data` 剩 2.4 TB（88%） |
 | conda 环境 | `Uni-Sign`：Python 3.9.25，PyTorch 2.1.1+cu121，Transformers 4.40.0，sacrebleu 2.2.0，rouge 1.0.1；缺 `bleurt` |
-| Uni-Sign 仓库 | `/home/student/hwu/Workplace/Uni-Sign`，分支 `main`，commit `4c1cac1`，152 处未提交修改 |
-| mT5-Base | `/home/student/hwu/Workplace/Uni-Sign/pretrained_weight/mt5-base` |
-| 本实现 | `/home/student/hwu/Workplace/SignFLIP`（本地 git 仓库）；输出在 `/data/hwu/SignFLIP_repo/out` |
+| Uni-Sign 仓库 | `<workspace>/Uni-Sign`，分支 `main`，commit `4c1cac1`，152 处未提交修改 |
+| mT5-Base | `<workspace>/Uni-Sign/pretrained_weight/mt5-base` |
+| 本实现 | `<workspace>/SignFLIP`（本地 git 仓库）；输出在 `<data>/SignFLIP_repo/out` |
 
 环境建议（不是论文指定）：直接复用 `Uni-Sign` 环境即可，论文没有给任何软件版本。
 
@@ -213,8 +213,8 @@ CSLR / ISLR 迁移（Table 5、6）作为后续扩展，暂不做。
 
 | 数据集 | 论文用途 | 官方入口 | 本机状态 | 划分（本机标注） |
 |---|---|---|---|---|
-| CSL-News | Stage 1/2 大规模中文语料 | Uni-Sign `docs/DATASET.md` 给出的 HuggingFace `ZechengLi19/CSL-News_pose`（pose）与 `ZechengLi19/CSL-News`（RGB） | **没有**：`/data/hwu/Uni_sign_repo/data/CSL_News` 是空目录 | — |
-| YouTube-ASL | Stage 1/2 大规模英文语料 | 原论文只发布视频 ID 列表，需要自行下载视频并提取 pose | **没有 2D pose**：`Workplace/Youtube_ASL_download` 是空的；`/data/hwu/youtube3d` 是约 8 万条片段的 SMPL-X 3D 参数，格式不同 | — |
+| CSL-News | Stage 1/2 大规模中文语料 | Uni-Sign `docs/DATASET.md` 给出的 HuggingFace `ZechengLi19/CSL-News_pose`（pose）与 `ZechengLi19/CSL-News`（RGB） | **没有**：`<data>/Uni_sign_repo/data/CSL_News` 是空目录 | — |
+| YouTube-ASL | Stage 1/2 大规模英文语料 | 原论文只发布视频 ID 列表，需要自行下载视频并提取 pose | **没有 2D pose**：`Workplace/Youtube_ASL_download` 是空的；`<data>/youtube3d` 是约 8 万条片段的 SMPL-X 3D 参数，格式不同 | — |
 | How2Sign | SLT、SLG 目标数据集 | how2sign.github.io | 有 RTMPose pickle | train 31,086 / test 2,349；**没有官方 val 标注** |
 | OpenASL | SLT 目标数据集 | github.com/chevalierNoir/OpenASL | 有 | train 96,476 / dev 967 / test 976 |
 | CSL-Daily | SLT、SLG 目标数据集 | ustc-slr.github.io（需申请） | 有（`pose-rtmpose-192-clean`，20,654 个文件） | train 18,401 / dev 1,077 / test 1,176 |
@@ -226,12 +226,12 @@ CSLR / ISLR 迁移（Table 5、6）作为后续扩展，暂不做。
 
 - 每个数据集的 train、test 各抽 400 条，pose 文件缺失数都是 0。
 - 关键点处理与 Uni-Sign `load_part_kp` 逐元素一致（最大绝对误差 0）。
-- 可视化确认手接在腕部、帧序正常：`/data/hwu/SignFLIP_repo/out/phase1_vis/gt_How2Sign.png`、`gt_CSL_Daily.png`。
+- 可视化确认手接在腕部、帧序正常：`<data>/SignFLIP_repo/out/phase1_vis/gt_How2Sign.png`、`gt_CSL_Daily.png`。
 - 片段名在 train 与 test 之间无重叠（三个数据集都是 0）。
 - 来源视频重叠：How2Sign 0/149，CSL-Daily 0/798，**OpenASL 456/456**（OpenASL 官方划分本来就是同一批视频内按片段切分）。
 - test 句子在 train 里也出现的条数：How2Sign 71/2349，OpenASL 99/976，CSL-Daily 2/1176。
 - How2Sign test 的视频与 OpenASL train 无重叠（0）。
-- YouTube-ASL 与 OpenASL 存在重叠：你之前在 3D 子集上的审计（`/data/hwu/youtube3d_without_openasl/summary.json`）排除了 812 个共有视频。论文没有提到去重；如果以后拿到 YouTube-ASL 并在 OpenASL test 上评估，需要先去重，否则有泄漏。
+- YouTube-ASL 与 OpenASL 存在重叠：你之前在 3D 子集上的审计（`<data>/youtube3d_without_openasl/summary.json`）排除了 812 个共有视频。论文没有提到去重；如果以后拿到 YouTube-ASL 并在 OpenASL test 上评估，需要先去重，否则有泄漏。
 
 受数据缺失影响的实验：
 
@@ -291,9 +291,9 @@ CSLR / ISLR 迁移（Table 5、6）作为后续扩展，暂不做。
 - 代码：`signflip/data.py`、`signflip/model.py`、`tools/smoke_test.py`、`tools/visualize_pose.py`。
 - 命令（已执行，CPU）：
   ```bash
-  cd /home/student/hwu/Workplace/SignFLIP
-  CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=32 /home/student/hwu/miniconda3/envs/Uni-Sign/bin/python \
-    tools/smoke_test.py --dataset How2Sign --device cpu --out /data/hwu/SignFLIP_repo/out/smoke_how2sign
+  cd <workspace>/SignFLIP
+  CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=32 python \
+    tools/smoke_test.py --dataset How2Sign --device cpu --out <data>/SignFLIP_repo/out/smoke_how2sign
   # 同样对 --dataset CSL_Daily 执行，输出到 smoke_csl_daily
   ```
 - 产物：`smoke_report.json`（逐项检查结果）。
@@ -312,8 +312,8 @@ CSLR / ISLR 迁移（Table 5、6）作为后续扩展，暂不做。
 以下命令都**没有运行**，路径里的输出目录尚不存在。先缩减规模跑英文一条线：
 
 ```bash
-PY=/home/student/hwu/miniconda3/envs/Uni-Sign/bin/python
-OUT=/data/hwu/SignFLIP_repo/out/asl_reduced
+PY=python
+OUT=<data>/SignFLIP_repo/out/asl_reduced
 
 # Stage 1：OpenASL+How2Sign 代替 YouTube-ASL（缩减规模）
 $PY train.py --stage 1 --train_data OpenASL+How2Sign --output_dir $OUT/stage1
@@ -387,13 +387,13 @@ $PY evaluate.py --task slg --ckpt $OUT/stage3_how2sign/best.pth --judge_ckpt $OU
 
 **注意**：6.1–6.7 都是用**旧版本**代码（git 提交 `5df8d80` 及之前，带时间 GCN 等论文没有的部分）得到的，`tools/dev/` 下的脚本也只存在于那个提交里。旧权重不能被现在的代码加载（会报错）。按论文字面精简后的版本的结果在 6.8。
 
-所有命令都在 `/home/student/hwu/Workplace/SignFLIP` 下、用 `Uni-Sign` 环境的 python 执行。GPU 上的测试都加了 `--gpu_mem_fraction 0.18`（约 8 GB 硬上限），因为四张卡都在跑别的任务。
+所有命令都在 `<workspace>/SignFLIP` 下、用 `Uni-Sign` 环境的 python 执行。GPU 上的测试都加了 `--gpu_mem_fraction 0.18`（约 8 GB 硬上限），因为四张卡都在跑别的任务。
 
 ### 6.1 Phase 1：冒烟测试（CPU）
 
 ```bash
-python tools/smoke_test.py --dataset How2Sign  --device cpu --out /data/hwu/SignFLIP_repo/out/smoke_how2sign
-python tools/smoke_test.py --dataset CSL_Daily --device cpu --out /data/hwu/SignFLIP_repo/out/smoke_csl_daily
+python tools/smoke_test.py --dataset How2Sign  --device cpu --out <data>/SignFLIP_repo/out/smoke_how2sign
+python tools/smoke_test.py --dataset CSL_Daily --device cpu --out <data>/SignFLIP_repo/out/smoke_csl_daily
 ```
 
 两个数据集都是 46/46 项通过，逐项结果在各自的 `smoke_report.json`。覆盖：与 Uni-Sign 关键点处理一致、张量形状、帧掩码、跨度掩码（每个完整 24 帧窗口恰好遮 8 帧）、三个阶段的损失与梯度有限、可训练参数都拿到梯度、冻结参数与 BatchNorm 统计量在一步更新后不变、Stage 3 学习率比例 1%、权重保存与重载、Stage 1→2→3 交接、推理使用预测长度、生成的 pose 能回译。
@@ -450,7 +450,7 @@ GPU 没有空位，以下都用 `--device cpu`、8 条样本、Stage 1 做的，
 
 ### 6.5 Phase 2 第二轮：完整交接链（32 条 How2Sign 训练样本）
 
-脚本 `tools/dev/chain.sh`，输出 `/data/hwu/SignFLIP_repo/out/overfit_h2s32_v2`。链里"从 Stage 2 起的 Stage 3"第一次在回译评估时撞到显存上限退出，之后单独重跑成功；最后两条评估命令是：
+脚本 `tools/dev/chain.sh`，输出 `<data>/SignFLIP_repo/out/overfit_h2s32_v2`。链里"从 Stage 2 起的 Stage 3"第一次在回译评估时撞到显存上限退出，之后单独重跑成功；最后两条评估命令是：
 
 ```bash
 python evaluate.py --task slg --ckpt $OUT/stage3/last.pth --judge_ckpt $OUT/stage2/last.pth \
@@ -489,7 +489,7 @@ python evaluate.py --task slt --ckpt $OUT/stage3/last.pth --dataset How2Sign --s
 
 结论：
 
-- 手和脸在 Stage 1 的重建里就是乱的（图 `/data/hwu/SignFLIP_repo/out/overfit_h2s32_v2/diag_parts_0.png`），Stage 3 只是继承了这个问题，不是 Stage 3 引入的。
+- 手和脸在 Stage 1 的重建里就是乱的（图 `<data>/SignFLIP_repo/out/overfit_h2s32_v2/diag_parts_0.png`），Stage 3 只是继承了这个问题，不是 Stage 3 引入的。
 - 脸：原配置 1600 步时等于没学（0.99）。原因是脸的坐标幅度约为身体的 1/10，在式 (2) 的平均里几乎没有权重。放大后降到 0.33，所以把缩放写进了三个配置文件（【复现假设】）。
 - 手：缩放和关节身份编码都没有带来稳定的改善，两只手在不同运行之间互有高低（每个配置只跑了一次，差异在噪声范围内）。多训 3 倍也只有右手变好。手指重建目前仍是没解决的问题。
 - `encoder_joint_embedding` 没有帮助，保留为可选项，默认关闭。
@@ -510,7 +510,7 @@ python evaluate.py --task slt --ckpt $OUT/stage3/last.pth --dataset How2Sign --s
 | Stage 2 | 单卡 batch 32，bf16 | 0.51 秒/步，34.0 GB |
 | Stage 1 / 2 / 3 | 双卡合计 batch 64，bf16 | 0.45 / 0.71 / 0.47 秒/步，每卡峰值 19 / 37 / 19 GB |
 
-**缩短试跑**：`tools/run_reduced_csl.sh /data/hwu/SignFLIP_repo/out/reduced_csl 0,1`。与论文设置的差别：没有 CSL-News 预训练，只用 CSL-Daily 训练集（18,401 条）；epoch 是 3/6/6 而不是 20/50/50；合计 batch 64；bf16。总训练时间约 50 分钟。
+**缩短试跑**：`tools/run_reduced_csl.sh <data>/SignFLIP_repo/out/reduced_csl 0,1`。与论文设置的差别：没有 CSL-News 预训练，只用 CSL-Daily 训练集（18,401 条）；epoch 是 3/6/6 而不是 20/50/50；合计 batch 64；bf16。总训练时间约 50 分钟。
 
 | 项目 | 结果 | 论文对应数值 |
 |---|---|---|
@@ -537,7 +537,7 @@ python evaluate.py --task slt --ckpt $OUT/stage3/last.pth --dataset How2Sign --s
 - 双卡小测试（64 条 CSL-Daily，`torchrun --nproc_per_node 2`）：Stage 1 中断后续训、Stage 2、Stage 3（带回译）正常结束。
 - 旧版本的权重会被 `load_checkpoint` 拒绝加载（已实测报错）。
 
-CSL-Daily 缩短试跑：`tools/run_reduced_csl.sh /data/hwu/SignFLIP_repo/out/reduced_csl_v2 0,1`，日程与 6.7 相同（3/6/6 个 epoch，合计 batch 64，bf16，无预训练），训练共约 42 分钟。
+CSL-Daily 缩短试跑：`tools/run_reduced_csl.sh <data>/SignFLIP_repo/out/reduced_csl_v2 0,1`，日程与 6.7 相同（3/6/6 个 epoch，合计 batch 64，bf16，无预训练），训练共约 42 分钟。
 
 | 项目 | 按论文字面的版本（本节） | 旧版本（6.7） | 论文 |
 |---|---|---|---|

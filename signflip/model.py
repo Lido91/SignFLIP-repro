@@ -21,7 +21,9 @@ from .stgcn_layers import Graph
 from .stgcn_layers.stgcn_block import STGCNChain
 
 # local mT5-Base weights; override with SIGNFLIP_MT5 or the config key mt5_path
-MT5_PATH = os.environ.get("SIGNFLIP_MT5", "/home/student/hwu/Workplace/Uni-Sign/pretrained_weight/mt5-base")
+MT5_PATH = os.environ.get("SIGNFLIP_MT5", os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+    "Uni-Sign", "pretrained_weight", "mt5-base"))
 
 # left and right hand share weights (as in Uni-Sign)
 PART_KEY = {"body": "body", "left": "hand", "right": "hand", "face_all": "face_all"}

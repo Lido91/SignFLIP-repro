@@ -30,7 +30,8 @@ CONF_THR = 0.3
 BODY_LWRIST, BODY_RWRIST, BODY_NOSE = 7, 8, 0
 
 # data root laid out like the Uni-Sign repository (data/, dataset/); override with SIGNFLIP_DATA_ROOT
-UNISIGN_ROOT = os.environ.get("SIGNFLIP_DATA_ROOT", "/home/student/hwu/Workplace/Uni-Sign")
+_DEFAULT_ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "Uni-Sign")
+UNISIGN_ROOT = os.environ.get("SIGNFLIP_DATA_ROOT", _DEFAULT_ROOT)   # default: a Uni-Sign checkout next to this repo
 
 DATASETS = {
     "CSL_Daily": {

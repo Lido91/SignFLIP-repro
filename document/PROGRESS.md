@@ -99,6 +99,6 @@
 
 - 没有找到已验证的官方代码（查了 ACL Anthology 页面，做了一次网页搜索）。
 - Uni-Sign 仓库没有被改动。
-- 输出都在 `/data/hwu/SignFLIP_repo/out`；当前版本的试跑权重在 `reduced_csl_v2/`，旧版本的在 `reduced_csl/`（不能被现在的代码加载）。
+- 输出都在 `<data>/SignFLIP_repo/out`；当前版本的试跑权重在 `reduced_csl_v2/`，旧版本的在 `reduced_csl/`（不能被现在的代码加载）。
 - 旧版本的代码和诊断脚本（`tools/dev/`）在 git 提交 `5df8d80`。
 - 之前在共用 GPU 上出过两次我自己的测试进程因显存上限退出的情况，都已重跑；其他人的任务未受影响。

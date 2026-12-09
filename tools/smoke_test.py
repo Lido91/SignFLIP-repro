@@ -1,7 +1,7 @@
 """Phase 1 checks on real data: data parity, shapes, losses, gradients, frozen
 parameters, one optimizer step per stage, checkpoint round-trip and hand-off.
 
-    python tools/smoke_test.py --dataset How2Sign --out /data/hwu/SignFLIP_repo/out/smoke
+    python tools/smoke_test.py --dataset How2Sign --out <data>/SignFLIP_repo/out/smoke
 """
 import argparse
 import json
