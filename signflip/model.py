@@ -36,20 +36,19 @@ def _adjacency(key):
 class PoseEncoder(nn.Module):
     """parts [B,T,V,3] -> per-frame features [B,T,D].
 
-    [PAPER] Sec. 3.1/3.2: three-layer spatial GCN per keypoint group, output
-    projected to the mT5 hidden size.
-    [ASSUME] the temporal ST-GCN chain, joint mean-pooling, part concatenation
-    and body-anchor addition are taken from Uni-Sign; the paper describes no
-    temporal operator, but masked-frame reconstruction (Eq. 1) needs one.
+    [PAPER] Sec. 3.1: each keypoint group is encoded by a three-layer spatial
+    GCN giving F_i^P in R^{L x N_i x C}; the features are then projected to the
+    mT5 hidden size. Sec. 3.2: learnable mask token.
+    [ASSUME] (needed to run, not described): Linear(3 -> 64) joint embedding and
+    the 64/128/256 widths (Uni-Sign); the mask token replaces that embedding;
+    the N_i joints are mean-pooled and the groups concatenated before the
+    projection, because the paper does not say how L x N_i x C becomes L x D.
+    temporal_layers > 0 adds Uni-Sign's temporal ST-GCN chain. It is NOT in the
+    paper and is off by default; see REPRODUCTION.md for why it exists.
     """
 
-    def __init__(self, d_model, channels=256, temporal_layers=3, temporal_kernel=5,
-                 joint_embedding=False):
+    def __init__(self, d_model, channels=256, temporal_layers=0, temporal_kernel=5):
         super().__init__()
-        # [ASSUME] optional learnable joint-identity embedding. The GCN weights
-        # are shared by all joints and the five finger chains are symmetric in
-        # the hand graph, so without it the pooled feature cannot tell fingers apart.
-        self.joint_emb = nn.ParameterDict()
         self.proj_linear = nn.ModuleDict()
         self.spatial = nn.ModuleDict()
         self.temporal = nn.ModuleDict()
@@ -63,70 +62,44 @@ class PoseEncoder(nn.Module):
                 STGCNChain(channels, [[channels, temporal_layers]], (temporal_kernel, k), A, True)
                 if temporal_layers > 0 else nn.Identity()
             )
-            # [PAPER] Sec. 3.2 learnable mask token; [ASSUME] applied in the
-            # 64-d joint embedding space, one token per keypoint group
             self.mask_token[key] = nn.Parameter(torch.zeros(64))
             nn.init.trunc_normal_(self.mask_token[key], std=0.02)
-            if joint_embedding:
-                self.joint_emb[key] = nn.Parameter(torch.zeros(A.size(-1), 64))
-                nn.init.trunc_normal_(self.joint_emb[key], std=0.02)
-        self.part_para = nn.Parameter(torch.zeros(channels * len(PART_ORDER)))
         self.pose_proj = nn.Linear(channels * len(PART_ORDER), d_model)
 
     def forward(self, parts, frame_mask=None):
-        feats, body_feat = [], None
+        feats = []
         for part in PART_ORDER:
             key = PART_KEY[part]
             h = self.proj_linear[key](parts[part])                  # B,T,V,64
             if frame_mask is not None:
                 h = torch.where(frame_mask[:, :, None, None], self.mask_token[key].to(h.dtype), h)
-            if key in self.joint_emb:
-                h = h + self.joint_emb[key].to(h.dtype)
-            g = self.spatial[key](h.permute(0, 3, 1, 2))            # B,C,T,V
-            if part == "body":
-                body_feat = g
-            elif part == "left":
-                g = g + body_feat[..., -2:-1].detach()
-            elif part == "right":
-                g = g + body_feat[..., -1:].detach()
-            else:
-                g = g + body_feat[..., 0:1].detach()
+            g = self.spatial[key](h.permute(0, 3, 1, 2))            # B,C,T,V  (F_i^P)
             g = self.temporal[key](g)
             feats.append(g.mean(-1).transpose(1, 2))                # B,T,C
-        return self.pose_proj(torch.cat(feats, dim=-1) + self.part_para)  # B,T,D
+        return self.pose_proj(torch.cat(feats, dim=-1))             # B,T,D
 
 
 class PoseDecoder(nn.Module):
     """per-frame features [B,T,D] -> parts, each [B,T,V,2].
 
-    [PAPER] Sec. 3.1/3.2: mirrors the pose encoder (three-layer spatial GCN).
-    [ASSUME] un-pooling (the mirror of the encoder's joint mean-pooling),
-    mirrored temporal chain, final Linear(64 -> 2).
-    unpool='joint_linear': one linear map per joint (default);
-    unpool='broadcast': the frame feature copied to every joint plus a joint
-    embedding (learns much more slowly, kept for comparison).
+    [PAPER] Sec. 3.1/3.2: mirrors the pose encoder, a three-layer spatial GCN.
+    [ASSUME] (needed to run): the mirror of the encoder's projection and joint
+    pooling is a linear map back to the groups followed by one linear map per
+    joint; widths 128/64/64 and the final Linear(64 -> 2).
     """
 
-    def __init__(self, d_model, channels=256, temporal_layers=3, temporal_kernel=5,
-                 unpool="joint_linear", out_scale=None):
+    def __init__(self, d_model, channels=256, temporal_layers=0, temporal_kernel=5):
         super().__init__()
-        # the last linear layer works in "coordinate x out_scale" units
-        self.out_scale = dict(out_scale or {})
         self.channels = channels
-        self.unpool_mode = unpool
-        self.unpool = nn.ModuleDict()
         self.feat_proj = nn.Linear(d_model, channels * len(PART_ORDER))
-        self.joint_emb = nn.ParameterDict()
+        self.unpool = nn.ModuleDict()
         self.temporal = nn.ModuleDict()
         self.spatial = nn.ModuleDict()
         self.out_linear = nn.ModuleDict()
         for key in ("body", "hand", "face_all"):
             A = _adjacency(key)
             k = A.size(0)
-            self.joint_emb[key] = nn.Parameter(torch.zeros(A.size(-1), channels))
-            nn.init.trunc_normal_(self.joint_emb[key], std=0.02)
-            if unpool == "joint_linear":
-                self.unpool[key] = nn.Linear(channels, A.size(-1) * channels)
+            self.unpool[key] = nn.Linear(channels, A.size(-1) * channels)
             self.temporal[key] = (
                 STGCNChain(channels, [[channels, temporal_layers]], (temporal_kernel, k), A, True)
                 if temporal_layers > 0 else nn.Identity()
@@ -139,14 +112,10 @@ class PoseDecoder(nn.Module):
         out = {}
         for part, chunk in zip(PART_ORDER, chunks):
             key = PART_KEY[part]
-            if self.unpool_mode == "joint_linear":
-                B, T, _ = chunk.shape
-                h = self.unpool[key](chunk).view(B, T, -1, self.channels) + self.joint_emb[key]
-                h = h.permute(0, 3, 1, 2)                           # B,C,T,V
-            else:
-                h = chunk.transpose(1, 2)[..., None] + self.joint_emb[key].t()[None, :, None, :]
+            B, T, _ = chunk.shape
+            h = self.unpool[key](chunk).view(B, T, -1, self.channels).permute(0, 3, 1, 2)  # B,C,T,V
             h = self.spatial[key](self.temporal[key](h))            # B,64,T,V
-            out[part] = self.out_linear[key](h.permute(0, 2, 3, 1)) / self.out_scale.get(part, 1.0)  # B,T,V,2
+            out[part] = self.out_linear[key](h.permute(0, 2, 3, 1))  # B,T,V,2
         return out
 
 
@@ -217,16 +186,14 @@ def span_mask(lengths, T, window=24, n=8):
     return mask & (idx[None] < lengths[:, None])
 
 
-def masked_smooth_l1(pred_parts, gt_parts, frame_valid, parts=PART_ORDER, scale=None):
-    """SmoothL1 (beta=1) averaged over observed coordinates of valid frames.
-    scale: optional part -> factor; the loss is taken on coordinate x factor."""
+def masked_smooth_l1(pred_parts, gt_parts, frame_valid, parts=PART_ORDER):
+    """SmoothL1 (beta=1) averaged over observed coordinates of valid frames."""
     num, den = 0.0, 0.0
     for part in parts:
         gt = gt_parts[part]
-        k = (scale or {}).get(part, 1.0)
         w = ((gt[..., 2] > 0) & frame_valid[:, :, None]).float()
         # float32 on purpose: the terms are ~1e-3 and summed over many joints
-        loss = F.smooth_l1_loss(pred_parts[part].float() * k, gt[..., :2].float() * k, reduction="none").sum(-1)
+        loss = F.smooth_l1_loss(pred_parts[part].float(), gt[..., :2].float(), reduction="none").sum(-1)
         num = num + (loss * w).sum()
         den = den + w.sum() * 2
     return num / den.clamp(min=1)
@@ -246,17 +213,10 @@ class SignFLIP(nn.Module):
         self.tokenizer = T5Tokenizer.from_pretrained(cfg.get("mt5_path", MT5_PATH), legacy=False)
         D = self.mt5.config.d_model
         enc_kw = dict(channels=cfg.get("gcn_channels", 256),
-                      temporal_layers=cfg.get("temporal_layers", 3),
+                      temporal_layers=cfg.get("temporal_layers", 0),
                       temporal_kernel=cfg.get("temporal_kernel", 5))
-        # [ASSUME] the paper gives no coordinate normalisation. With Uni-Sign's
-        # normalisation hand/face coordinates are 2x/10x smaller than the body's,
-        # so their share of Eq. 2 is tiny; these factors rescale them in the loss.
-        hs, fs = float(cfg.get("hand_coord_scale", 1.0)), float(cfg.get("face_coord_scale", 1.0))
-        self.part_scale = {"body": 1.0, "left": hs, "right": hs, "face_all": fs}
-        self.pose_decoder = PoseDecoder(D, unpool=cfg.get("decoder_unpool", "joint_linear"),
-                                        out_scale=self.part_scale, **enc_kw)
-        enc_kw["joint_embedding"] = bool(cfg.get("encoder_joint_embedding", False))
         self.pose_encoder = PoseEncoder(D, **enc_kw)
+        self.pose_decoder = PoseDecoder(D, **enc_kw)
         self.nar = NARGenerator(D, layers=cfg.get("nar_layers", 4), heads=cfg.get("nar_heads", 8),
                                 ff=cfg.get("nar_ff", 2048), dropout=cfg.get("nar_dropout", 0.1),
                                 max_len=cfg.get("max_length", 256))
@@ -305,9 +265,10 @@ class SignFLIP(nn.Module):
             enable(self.nar, 1.0, "nar")
             enable(self.mt5.encoder, ratio, "mt5_encoder")
             enable(self.pose_decoder, ratio, "pose_decoder")
-            # [ASSUME] the token embedding is shared with the frozen mT5
-            # decoder, so it stays frozen unless configured otherwise
-            if self.cfg.get("stage3_freeze_shared_embedding", True):
+            # [PAPER] the mT5 encoder is trained; its token embedding is part of
+            # it (and is shared with the mT5 decoder). Freezing it is an option
+            # that the paper does not mention, so it is off by default.
+            if self.cfg.get("stage3_freeze_shared_embedding", False):
                 for p in self.mt5.shared.parameters():
                     p.requires_grad = False
                 groups[1]["params"] = [p for p in groups[1]["params"] if p.requires_grad]
@@ -349,7 +310,7 @@ class SignFLIP(nn.Module):
         feats = self.pose_encoder(parts, fmask)                     # Eq. 1
         recon = self.pose_decoder(feats)
         loss_valid = valid & fmask if cfg.get("recon_masked_only", False) else valid
-        l_recon = masked_smooth_l1(recon, parts, loss_valid, scale=self.part_scale)  # Eq. 2
+        l_recon = masked_smooth_l1(recon, parts, loss_valid)        # Eq. 2
         with torch.no_grad():                                       # frozen LLM anchor
             text_feat, text_mask = self.encode_text(batch["texts"])
             t = masked_mean(text_feat, text_mask)
@@ -413,13 +374,13 @@ class SignFLIP(nn.Module):
         pose_hat = self.pose_decoder(f_hat)
         with torch.no_grad():
             f_ref = self.teacher_encoder(parts)                     # frozen teacher, no gradient
-        l_recon = masked_smooth_l1(pose_hat, parts, valid, scale=self.part_scale)
+        l_recon = masked_smooth_l1(pose_hat, parts, valid)
         w = valid.to(f_hat.dtype)
         cos = 1 - F.cosine_similarity(f_hat.float(), f_ref.float(), dim=-1)
         mse = (f_hat.float() - f_ref.float()).pow(2).mean(-1)
         l_distill = ((cos + mse) * w).sum() / w.sum().clamp(min=1)  # Eq. 6
         # Eq. 7: hands are already expressed relative to the hand root
-        l_hand = masked_smooth_l1(pose_hat, parts, valid, parts=("left", "right"), scale=self.part_scale)
+        l_hand = masked_smooth_l1(pose_hat, parts, valid, parts=("left", "right"))
         l_len = F.smooth_l1_loss(self.nar.predict_log_length(text_feat, text_mask),
                                  lengths.float().log())
         loss = (l_recon + cfg.get("beta", 1.0) * l_distill + cfg.get("gamma", 0.5) * l_hand  # Eq. 8
@@ -460,11 +421,13 @@ def checkpoint_state(model, stage):
     return {k: v for k, v in state.items() if not k.startswith(skip)}
 
 
+# Bumped whenever the meaning of stored weights changes. Version 2: encoder and
+# decoder reduced to what the paper describes (no body-anchor addition, no
+# part bias, no coordinate scaling); earlier checkpoints must not be loaded.
+IMPL_VERSION = 2
 # settings that change how stored weights are interpreted; a later stage must
 # use the same values as the checkpoint it starts from
-ARCH_DEFAULTS = {"gcn_channels": 256, "temporal_layers": 3, "temporal_kernel": 5,
-                 "decoder_unpool": "joint_linear", "hand_coord_scale": 1.0,
-                 "face_coord_scale": 1.0, "encoder_joint_embedding": False, "max_length": 256}
+ARCH_DEFAULTS = {"gcn_channels": 256, "temporal_layers": 0, "temporal_kernel": 5, "max_length": 256}
 
 
 def arch_mismatch(cfg, ckpt_cfg):
@@ -474,8 +437,10 @@ def arch_mismatch(cfg, ckpt_cfg):
 
 def load_checkpoint(model, path, exclude=()):
     ckpt = torch.load(path, map_location="cpu")
-    # checkpoints written by train.py always carry their config
-    diff = arch_mismatch(model.cfg, ckpt["cfg"]) if "cfg" in ckpt else {}
+    if ckpt.get("impl_version") != IMPL_VERSION:
+        raise ValueError(f"{path} was written by an earlier version of this code "
+                         f"(impl_version {ckpt.get('impl_version')}, need {IMPL_VERSION})")
+    diff = arch_mismatch(model.cfg, ckpt["cfg"])
     if diff:
         raise ValueError(f"{path} was trained with different model settings: {diff}")
     state = {k: v for k, v in ckpt["model"].items() if not k.startswith(tuple(exclude))}

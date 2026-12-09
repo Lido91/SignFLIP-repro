@@ -5,9 +5,11 @@ Translation and Generation via Stage-wise Alignment at Scale* (Findings of EMNLP
 <https://aclanthology.org/2026.findings-emnlp.828/>).
 
 **This is not the authors' code, and it has not reproduced any number from the paper.**
-No verified official code was found when this was written. Everything the paper does
-not specify is an assumption of this implementation; each one is tagged `[ASSUME]` in
-the code and configs and listed in `REPRODUCTION.md`.
+No verified official code was found when this was written. The implementation follows
+the paper's text literally and adds nothing the paper does not describe. Where the paper
+leaves out something that is needed to run (keypoint indices, pooling, the length loss,
+...), the choice is tagged `[ASSUME]` in the code and configs and listed in
+`REPRODUCTION.md` (section 1.5).
 
 ## What is here
 
@@ -23,7 +25,6 @@ the code and configs and listed in `REPRODUCTION.md`.
 | `configs/` | Per-stage settings, paper values and assumptions marked |
 | `tools/smoke_test.py` | End-to-end checks on a handful of real samples |
 | `tools/run_reduced_csl.sh` | Short three-stage run on CSL-Daily (not the paper's schedule) |
-| `tools/dev/` | One-off diagnostic scripts used while debugging |
 
 ## Data and weights
 

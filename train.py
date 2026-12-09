@@ -29,7 +29,7 @@ from torch.utils.data.distributed import DistributedSampler
 from signflip import dist as D
 from signflip.data import build_dataset, collate, to_device
 from signflip.engine import autocast, eval_slg, eval_slt, eval_stage1
-from signflip.model import SignFLIP, checkpoint_state, load_checkpoint
+from signflip.model import IMPL_VERSION, SignFLIP, checkpoint_state, load_checkpoint
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -230,6 +230,7 @@ def main():
             best = value
         if not args.no_save:
             payload = {"model": checkpoint_state(model, stage), "stage": stage, "epoch": epoch,
+                       "impl_version": IMPL_VERSION,
                        "step": step, "cfg": cfg, "scores": scores}
             atomic_save(payload, last_path)
             if is_best:

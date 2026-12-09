@@ -7,11 +7,11 @@ batch_size: 64                 # [PAPER] Table 10
 epochs: 50                     # [PAPER]
 lr: 3.0e-4                     # [PAPER] NAR transformer learning rate
 stage3_lr_ratio: 0.01          # [PAPER] Sec. 3.3: mT5 encoder + pose decoder at 1 % of the NAR lr
-stage3_freeze_shared_embedding: true   # [ASSUME] embedding is shared with the frozen mT5 decoder
+stage3_freeze_shared_embedding: false  # [PAPER] Sec. 3.3 trains the mT5 encoder (its embedding included)
 weight_decay: 1.0e-4           # [PAPER]
 betas: [0.9, 0.999]            # [PAPER]
 warmup_steps: 0                # [ASSUME]
-grad_clip: 1.0                 # [ASSUME]
+grad_clip: 0                   # [PAPER] Table 10 lists no gradient clipping
 amp: none                      # [ASSUME]
 beta: 1.0                      # [PAPER] Appendix A
 gamma: 0.5                     # [PAPER] Appendix A
@@ -22,6 +22,4 @@ nar_layers: 4                  # [ASSUME]
 nar_heads: 8                   # [ASSUME]
 nar_ff: 2048                   # [ASSUME]
 nar_dropout: 0.1               # [ASSUME]
-temporal_layers: 3
-hand_coord_scale: 2.0          # [ASSUME] loss/decoder work on hand coordinate x 2 (see REPRODUCTION.md 6.6)
-face_coord_scale: 10.0         # [ASSUME] same for the face x 10; must be identical in all three stages
+temporal_layers: 0             # [PAPER] Sec. 3.1/3.2: encoder and decoder are a three-layer spatial GCN, no temporal layers

@@ -11,7 +11,7 @@
 
 **官方代码**：本次未找到已验证的官方代码。ACL Anthology 页面只有 PDF 链接，没有 code/software 字段；一次网页搜索也没有搜到仓库。论文附录 G 只给了一个放视频样例的 Google Drive 链接（p.13）。
 
-**当前状态一句话**：模型、三阶段训练入口、评估入口已经写好，在真实数据上通过了 Phase 1（工程连通）；Phase 2（32 条样本过拟合）只部分达标；双卡训练与续训已在 GPU 上验证；在 CSL-Daily 上做过一次大幅缩短的三阶段试跑（6.7），流程跑通但数值远低于论文。没有做任何完整训练，论文里的任何指标都还没有复现。
+**当前状态一句话**：模型、三阶段训练入口、评估入口已经写好，在真实数据上通过了 Phase 1（工程连通）；Phase 2（32 条样本过拟合）只部分达标；双卡训练与续训已在 GPU 上验证。2026-12-09 起代码严格按论文字面精简（1.5）；在 CSL-Daily 上做过大幅缩短的三阶段试跑（6.8），流程跑通但数值远低于论文。没有做任何完整训练，论文里的任何指标都还没有复现。
 
 ---
 
@@ -58,8 +58,8 @@ Stage 3（SLG）                                     可训练：NAR transformer
 | 输入 | RTMPose-x（MMPose）提取的 133 个 2D 关键点，取 69 个：手 21×2、身体 9、脸 18 | §3.1 p.3；§4.1 p.5 | 本机 Uni-Sign 的 `pose-rtmpose-192` pickle，`signflip/data.py: parts_from_keypoints` | 69 点的具体索引、是否使用置信度通道【原文未提及】 | 【复现假设】沿用 Uni-Sign `datasets.py: load_part_kp` 的索引和 (x,y,conf) 输入；与其逐元素一致（冒烟测试已验证） |
 | 坐标归一化、缺失点 | 未说明 | — | body 做方形裁剪归一到 [-1,1]；手相对手根、脸相对鼻尖，再除以 body 尺度；conf≤0.3 的点置零 | 【原文未提及】 | 【复现假设】沿用 Uni-Sign `crop_scale` |
 | 帧率、时间采样、增强 | 未说明 | — | 超过 256 帧时：训练随机抽帧（Stage 1/2），评估与 Stage 3 均匀抽帧；无增强 | 【原文未提及】；How2Sign 约 20%、OpenASL 约 30% 的片段超过 256 帧（本机抽样 400 条统计），会被抽帧变速 | 【复现假设】；这对 SLG 是实质影响，完整训练前需决定是否改成更长上限或固定步长降采样 |
-| Pose encoder | 三层空间 GCN，输出 F^P∈R^{L×N_i×C}，再投影到 mT5 隐层 | §3.1 p.3，§3.2 p.4 | 每个部位 Linear(3→64) → 3 层空间 GCN(64/128/256) → 3 层时间 GCN(k=5) → 关键点平均 → 4 部位拼接 → Linear(1024→768)；左右手共享权重 | 时间建模、关键点池化方式、手部加 body 腕部特征【原文未提及】。只有空间 GCN 无法从上下文恢复被遮住的帧，所以必须有某种时间算子 | 【复现假设】沿用 Uni-Sign 结构；`temporal_layers` 可配置 |
-| Pose decoder | 与 encoder 完全对称，三层空间 GCN | §3.1 p.3，§3.2 p.4 | Linear(768→1024) → 拆 4 份 → 每个关键点一个线性映射展开到 V 个点（`decoder_unpool=joint_linear`）→ 时间 GCN → 空间 GCN(128/64/64) → Linear(64→2) | "对称"的具体做法（如何从逐帧特征展开回逐关键点）【原文未提及】 | 【复现假设】 |
+| Pose encoder | 三层空间 GCN，输出 F^P∈R^{L×N_i×C}，再投影到 mT5 隐层 | §3.1 p.3，§3.2 p.4 | 每个部位 Linear(3→64) → 3 层空间 GCN(64/128/256) → 关键点平均 → 4 部位拼接 → Linear(1024→768)；左右手共享权重。**没有时间卷积**（`temporal_layers: 0`） | L×N_i×C 如何变成 L×D、通道宽度、输入嵌入【原文未提及】 | 【复现假设】只保留跑通所必需的：关键点平均后拼接再投影（Uni-Sign 的做法）。此前版本里的时间 GCN、手/脸加 body 特征、part 偏置都是论文没有的，已去掉；`temporal_layers` 仍可配置，默认 0。后果见 1.5 |
+| Pose decoder | 与 encoder 完全对称，三层空间 GCN | §3.1 p.3，§3.2 p.4 | Linear(768→1024) → 拆 4 份 → 每个关键点一个线性映射展开到 V 个点 → 3 层空间 GCN(128/64/64) → Linear(64→2) | "对称"的具体做法（如何从逐帧特征展开回逐关键点）【原文未提及】 | 【复现假设】只保留必需的展开层 |
 | mT5 | mT5-Base，encoder 同时处理文本和 pose 特征 | §3.1 p.3，§4.1 p.5 | 本机 `Uni-Sign/pretrained_weight/mt5-base` | 无 | — |
 | NAR transformer | 先由文本特征预测长度，再用可学习初始 token 与文本特征做 cross-attention | §3.1 p.3–4，§3.3 p.4 | 4 层、8 头、FFN 2048、pre-norm 的 TransformerDecoder；256×768 的可学习 query 表加正弦位置编码 | 层数、宽度、头数、query 形式【原文未提及】 | 【复现假设】，均可配置 |
 | 长度预测 | MLP | §3.3 p.4 | 文本特征平均后过 2 层 MLP，回归 log(帧数)，SmoothL1 | 回归还是分类、损失形式、权重都【原文未提及】，式(8) 里也没有长度项 | 【复现假设】长度头读取 detach 后的文本特征，因此这项额外损失不改变式(8) 对其他模块的梯度 |
@@ -67,13 +67,12 @@ Stage 3（SLG）                                     可训练：NAR transformer
 | Stage 1 重建损失 | L_recon = SmoothL1(p̂, p) | 式(1)(2) p.4 | 对所有有效帧、conf>0 的点计算 | 是否只算被遮住的帧【原文未提及】 | 【复现假设】按式(2) 字面算全部帧；`recon_masked_only` 可切换 |
 | Stage 1 对齐损失 | sign→text 单向 InfoNCE，以 LLM 文本特征为锚点；α=0.05 | 式(3)(4) p.4；附录 A p.12 | s=F^P 按帧平均，t=冻结 mT5 encoder 输出按 token 平均，τ=0.07；多卡时汇总所有进程的 t 作负样本 | 温度 τ、特征聚合方式、多 GPU 时负样本是否跨卡汇总【原文未提及】 | 【复现假设】 |
 | Stage 2 | 解冻 pose encoder 和语言模型；先在带噪声的大规模语料上训练，再在目标数据集上微调；标准自回归交叉熵 | §3.3 p.4，式(5)；Fig. 2 p.3 | `forward_stage2`；prompt 用 Fig. 2 里的 "Generate sentence for the feature:" | label smoothing、目标最大 token 数、beam 大小、两段各训多少 epoch【原文未提及】 | 【复现假设】label smoothing 0、目标截断 50 token、beam 4（后两项为 Uni-Sign 取值） |
-| Stage 3 可训练模块 | mT5 encoder、projector（NAR）、pose decoder | Fig. 2 说明 p.3 | `configure_stage(3)` | mT5 的词嵌入由 encoder 和冻结的 decoder 共用，是否更新【原文未提及】 | 【复现假设】冻结共享词嵌入，避免改动 decoder 输入 |
+| Stage 3 可训练模块 | mT5 encoder、projector（NAR）、pose decoder | Fig. 2 说明 p.3 | `configure_stage(3)`：整个 mT5 encoder 参与训练，包括它的词嵌入 | mT5 的词嵌入由 encoder 和 decoder 共用，论文没有单独说明 | 按论文字面训练整个 encoder；此前"冻结共享词嵌入"是我加的，已改为默认关闭 |
 | Stage 3 学习率 | mT5 encoder 和 pose decoder 的 lr 为 NAR transformer 的 1% | §3.3 p.5 | 三个参数组，比例 1 : 0.01 : 0.01（冒烟测试已验证） | 无 | 之前笔记里的"1%"核对无误 |
 | Stage 3 损失 | L_distill=(1−cos)+L2；L_hand=SmoothL1(手相对腕部的坐标差)；L_SLG=L_recon+β·L_distill+γ·L_hand，β=1.0，γ=0.5 | 式(6)(7)(8) p.5；附录 A p.12 | `forward_stage3`；L2 取 MSE | 当前表示里手本来就是相对手根的坐标，所以 L_hand 等价于给手部重建额外加权 | 【复现假设】；若改成输出绝对坐标，L_hand 需按式(7) 重写 |
-| 蒸馏教师 | "在重建任务上预训练的 pose encoder"，Fig. 2 中冻结 | §3.3 p.5；Fig. 2 | Stage 1 的 pose encoder 单独加载为 `teacher_encoder`，`torch.no_grad()` | 教师是 Stage 1 的 encoder 还是 Stage 2 训练后的 encoder，论文说法不够明确 | 【复现假设】取 Stage 1：pose decoder 在 Stage 2 是冻结的，只和 Stage 1 的 encoder 特征匹配 |
+| 蒸馏教师 | "在重建任务上预训练的 pose encoder"，Fig. 2 中冻结 | §3.3 p.5；Fig. 2 | Stage 1 的 pose encoder 单独加载为 `teacher_encoder`，`torch.no_grad()` | 无 | 【论文确认】"重建任务上预训练"即 Stage 1 |
 | 训练/推理长度 | 推理用预测长度 | §3.1 p.3–4 | 训练用真实长度（逐帧损失需要对齐），推理默认用预测长度；`--gt_length` 为显式的 oracle 选项 | 训练时用哪种长度【原文未提及】 | 【复现假设】；评估结果文件里记录 `length_source` |
-| 优化器与日程 | AdamW，lr 3e-4，weight decay 1e-4，β=(0.9,0.999)，cosine decay；epoch 20/50/50 | Table 10 p.12 | `configs/stage{1,2,3}.yaml` | warmup、梯度裁剪、混合精度、batch 是单卡还是 4 卡合计【原文未提及】 | 【复现假设】无 warmup、裁剪 1.0、fp32；`batch_size` 按所有卡合计处理 |
-| 各部位坐标在损失里的权重 | 未说明（式 (2) 是所有关键点的 SmoothL1） | Eq.2 p.4 | `hand_coord_scale=2`、`face_coord_scale=10`：手、脸坐标先乘以该系数再算损失，decoder 最后一层输出再除回去 | 【原文未提及】 | 【复现假设】沿用 Uni-Sign 归一化后脸的坐标幅度只有身体的约 1/10，不放大时脸完全学不到（6.6）。设为 1 即回到式 (2) 的字面形式。三个阶段必须一致，`load_checkpoint` 会检查 |
+| 优化器与日程 | AdamW，lr 3e-4，weight decay 1e-4，β=(0.9,0.999)，cosine decay；epoch 20/50/50 | Table 10 p.12 | `configs/stage{1,2,3}.yaml` | warmup、梯度裁剪、混合精度、batch 是单卡还是 4 卡合计【原文未提及】 | 论文没列的一律不加：无 warmup、无梯度裁剪、fp32；`batch_size` 按所有卡合计处理【复现假设】 |
 | 硬件 | 4 张 NVIDIA H100 | §4.1 p.5 | 本机 4 张 L40S 46 GB，目前被其他任务占用 | 显存约为论文的一半 | 见 2.1 |
 | 预训练数据 | CSL-News（约 700K 条，1,985 小时）和 YouTube-ASL（约 610K 条，984 小时） | §4.1 p.5；Table 11 p.12 | 本机都没有 2D pose | 完整规模的 Stage 1 和 Stage 2 大规模训练目前做不了 | 见 2.2；先用 OpenASL(+How2Sign) 做缩减规模复现 |
 | 主表用哪个阶段的权重 | OpenASL 明确是 Stage 2 微调后（Table 12 标题）。CSL-Daily、How2Sign 没有明确写；正文说"尽管后面的 SLG 微调阶段带来性能下降，仍然……"，倾向于是 Stage 3 之后 | p.5 "Results on SLT"；Table 12 p.13 | 评估入口可以对任一阶段权重跑 SLT | 未明确 | Stage 2 后和 Stage 3 后各评一次 SLT，分开报告 |
@@ -98,6 +97,33 @@ Stage 3（SLG）                                     可训练：NAR transformer
 3. **BLEURT 目前算不了**：`Uni-Sign` 环境里没有 `bleurt` 包。
 
 CSLR / ISLR 迁移（Table 5、6）作为后续扩展，暂不做。
+
+### 1.5 "不加料"核对（2026-12-09）
+
+要求是完全按论文写的实现细节来，不加论文里没有的东西。逐项核对后的处理：
+
+**已去掉（论文没有，也不是跑通所必需）**
+
+| 之前加的东西 | 论文原文 | 处理 |
+|---|---|---|
+| encoder/decoder 里的 3 层时间 GCN（来自 Uni-Sign） | "a three-layer spatial GCN"（§3.1、§3.2） | 默认去掉（`temporal_layers: 0`） |
+| 手、脸特征上加 body 腕部/鼻尖特征；part 偏置（来自 Uni-Sign） | 没有 | 删除 |
+| 手 ×2、脸 ×10 的损失缩放 | 式 (2) 是普通 SmoothL1 | 删除 |
+| encoder 的关节身份编码、decoder 的另一种展开方式 | 没有 | 删除 |
+| 梯度裁剪 1.0 | Table 10 没有 | 设为 0 |
+| Stage 3 冻结共享词嵌入 | "mT5 encoder" 参与训练 | 默认不冻结 |
+| SLG 评估默认输出里的长度误差、手部幅度、分部位 DTW、"真实 pose 过裁判" | §4.2 只报告 DTW、DTW-MJE、回译 BLEU-4 | 默认只输出这三项；其余要加 `--diagnostics` 才输出 |
+
+**保留（论文没写，但不定下来就无法运行），全部标为【复现假设】**：69 个关键点的索引与坐标归一化、关键点如何聚合成逐帧特征、decoder 如何展开回关键点、n、τ、NAR 的层数与宽度、长度预测的损失、最大帧数、label smoothing（取 0）、beam 数、DTW 与 DTW-MJE 的具体定义、回译模型的选择。
+
+**按字面执行带来的一个矛盾（需要知道）**：论文说 encoder 和 decoder 都只是空间 GCN，也就是逐帧处理；但 §3.2 又说遮住连续 n 帧是为了让模型"根据上下文推断被遮住位置的特征"。逐帧的 encoder–decoder 看不到相邻帧，被遮住的帧只能输出一个固定姿态。两句话不能同时成立，论文的真实实现里应该有某种时间建模，但文中没有描述。现在的默认值严格按"三层空间 GCN"执行。
+
+**回译管道（§4.2 的全部描述）**：论文只有一句："For the evaluation of semantic accuracy, following previous work (Saunders et al., 2020), we report the back-translation scores of BLEU-4."（p.5）没有说回译模型是什么。它引用的 Saunders et al. 2020（Progressive Transformers，§4.2）原文是："We utilise the state-of-the-art SLT as our back translation model, modified to take sign pose sequences as input"，并且该模型在同一个数据集上训练。据此本实现的回译是：
+
+1. 回译模型 = 一个以 pose 序列为输入、在同一数据集训练集上训练的 SLT 模型。这里用本实现的 Stage 2 权重（【复现假设】：论文没说用哪个 SLT 模型）。
+2. 用 Stage 3 模型在测试集文本上生成 pose（长度由模型自己预测，§3.1）。
+3. 生成的 pose 输入回译模型得到译文，与原句计算 BLEU-4（SacreBLEU，和 SLT 评估同一套计算）。
+4. 只报告 BLEU-4。
 
 ---
 
@@ -293,6 +319,8 @@ $PY evaluate.py --task slg --ckpt $OUT/stage3_how2sign/best.pth --judge_ckpt $OU
 
 ## 6. 已执行的命令与结果（2026-12-08）
 
+**注意**：6.1–6.7 都是用**旧版本**代码（git 提交 `5df8d80` 及之前，带时间 GCN 等论文没有的部分）得到的，`tools/dev/` 下的脚本也只存在于那个提交里。旧权重不能被现在的代码加载（会报错）。按论文字面精简后的版本的结果在 6.8。
+
 所有命令都在 `/home/student/hwu/Workplace/SignFLIP` 下、用 `Uni-Sign` 环境的 python 执行。GPU 上的测试都加了 `--gpu_mem_fraction 0.18`（约 8 GB 硬上限），因为四张卡都在跑别的任务。
 
 ### 6.1 Phase 1：冒烟测试（CPU）
@@ -380,7 +408,7 @@ python evaluate.py --task slt --ckpt $OUT/stage3/last.pth --dataset How2Sign --s
 - 生成的可视化（`gen_from_stage1_*.png`）里身体大致对，手和脸的形状是乱的。
 - "完整链优于跳过 SLT"和"Stage 3 后 SLT 略降"两个方向与论文 Table 8 和 p.5 的描述一致，但样本太少，不构成复现。
 
-### 6.6 手和脸为什么是乱的：Stage 1 分部位诊断
+### 6.6 手和脸为什么是乱的：Stage 1 分部位诊断（旧版本）
 
 脚本 `tools/dev/diag_parts.py`（分部位的平均关节误差，并画出放大的手）和 `tools/dev/s1_variants.sh`。数据仍是 32 条 How2Sign 训练样本；表里是"不遮帧自编码重建误差 ÷ 输出数据集平均姿态的误差"，越小越好，1.00 等于没学到。
 
@@ -400,7 +428,7 @@ python evaluate.py --task slt --ckpt $OUT/stage3/last.pth --dataset How2Sign --s
 - 手：缩放和关节身份编码都没有带来稳定的改善，两只手在不同运行之间互有高低（每个配置只跑了一次，差异在噪声范围内）。多训 3 倍也只有右手变好。手指重建目前仍是没解决的问题。
 - `encoder_joint_embedding` 没有帮助，保留为可选项，默认关闭。
 
-### 6.7 GPU 上的验证与 CSL-Daily 缩短试跑（2026-12-08 至 12-09，GPU 0–1）
+### 6.7 GPU 上的验证与 CSL-Daily 缩短试跑（旧版本，2026-12-08 至 12-09，GPU 0–1）
 
 **冒烟测试（GPU）**：`python tools/smoke_test.py --dataset How2Sign|CSL_Daily --device cuda`，两个数据集都是 46/46 通过（最终代码上重跑过一次）。
 
@@ -434,3 +462,30 @@ python evaluate.py --task slt --ckpt $OUT/stage3/last.pth --dataset How2Sign --s
 - 数值远低于论文，**不能**据此判断实现是否与论文等价。训练量大约是论文的 1/8（Stage 2），并且没有预训练语料；dev BLEU 在学习率降到零时仍在上升。
 - 生成结果接近静止（手部幅度只有真实的 23%），回译几乎没有信息。裁判本身的 BLEU-4 只有 2.9，回译数值在这种条件下没有区分力。
 - 回译用的裁判是本实现自己的 Stage 2 权重（【复现假设】，论文没有说明回译模型）。
+
+### 6.8 按论文字面精简后的版本（2026-12-09，GPU 0–1）
+
+代码改动见 1.5。验证：
+
+- 冒烟测试 `python tools/smoke_test.py --dataset How2Sign|CSL_Daily --device cuda`：各 47/47 通过（比之前多一项：Stage 3 里共享词嵌入被更新）。
+- 双卡小测试（64 条 CSL-Daily，`torchrun --nproc_per_node 2`）：Stage 1 中断后续训、Stage 2、Stage 3（带回译）正常结束。
+- 旧版本的权重会被 `load_checkpoint` 拒绝加载（已实测报错）。
+
+CSL-Daily 缩短试跑：`tools/run_reduced_csl.sh /data/hwu/SignFLIP_repo/out/reduced_csl_v2 0,1`，日程与 6.7 相同（3/6/6 个 epoch，合计 batch 64，bf16，无预训练），训练共约 42 分钟。
+
+| 项目 | 按论文字面的版本（本节） | 旧版本（6.7） | 论文 |
+|---|---|---|---|
+| Stage 1，dev 200 条：重建 SmoothL1 / 批内检索准确率 | 0.0038 / 10% | 0.0043 / 15% | — |
+| Stage 2，dev BLEU-4（第 2/4/6 个 epoch 后） | 0.29 → 0.24 → 0.22 | 1.07 → 2.13 → 2.81 | — |
+| Stage 2，训练损失（结束时） | 3.39 | 2.08 | — |
+| SLT，test BLEU-4 / ROUGE-L（Stage 2 后） | 0.27 / 15.89 | 2.93 / 20.20 | 26.10 / 55.24 |
+| SLT，test BLEU-4 / ROUGE-L（Stage 3 后） | 0.25 / 15.93 | 2.91 / 20.32 | — |
+| SLG，test：`dtw` / `dtw_mje`（预测长度） | 0.369 / 0.338 | 0.319 / 0.290 | 0.025 / 6.15e-5（定义与尺度未知，不可比） |
+| SLG，test：回译 BLEU-4 | 0.29 | 0.31 | 9.75 |
+
+解读：
+
+- 流程本身是通的：三个阶段、交接、测试集上的翻译、生成、回译都正常结束。
+- 同样的缩短日程下，按论文字面的版本翻译明显更差，dev BLEU 还在下降。两个版本之间同时改了几处（去掉时间 GCN、去掉 body 特征叠加、去掉梯度裁剪、不再冻结共享词嵌入、去掉损失缩放），每个版本只跑了一次，所以不能把差距归到某一项上。
+- 两个版本的回译 BLEU-4 都接近 0：回译模型自身的翻译水平太低，这个数没有区分力。
+- 这仍然不是论文日程（约 1/8 的训练量、没有 CSL-News 预训练），不能据此判断"按字面实现"能否达到论文数值。

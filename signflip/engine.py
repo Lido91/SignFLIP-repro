@@ -50,10 +50,17 @@ def eval_slt(model, loader, device, amp="none", num_beams=4, max_new_tokens=100)
 
 
 @torch.no_grad()
-def eval_slg(model, loader, device, amp="none", judge=None, gt_length=False, keep=0):
-    """Text -> pose. gt_length=False uses the model's own length prediction;
-    gt_length=True is the oracle-length protocol and must be labelled as such.
-    judge: an SLT model used for back-translation (None = skip)."""
+def eval_slg(model, loader, device, amp="none", judge=None, gt_length=False, keep=0,
+             diagnostics=False):
+    """Text -> pose, with the metrics the paper reports for SLG (Sec. 4.2):
+    DTW, DTW-MJE and back-translation BLEU-4.
+
+    judge: the back-translation model, an SLT model that takes pose sequences
+    and was trained on the same dataset (the protocol of Saunders et al. 2020,
+    which the paper cites). None = no back-translation.
+    gt_length=False (default) uses the predicted length, as the paper describes.
+    diagnostics=True adds values the paper does NOT report (length error, hand
+    amplitude, part-wise DTW, ground-truth poses through the judge)."""
     model.eval()
     dtw, mje, len_err, len_rel = [], [], [], []
     amp_pred, amp_gt = [], []
@@ -94,18 +101,22 @@ def eval_slg(model, loader, device, amp="none", judge=None, gt_length=False, kee
         if judge is not None:
             with autocast(amp):
                 bt_hyps += judge.translate(gen)
-                gt_hyps += judge.translate(batch)
+                if diagnostics:
+                    gt_hyps += judge.translate(batch)
             refs += batch["texts"]
     out = {"dtw": float(np.mean(dtw)), "dtw_mje": float(np.mean(mje)),
-           "len_mae": float(np.mean(len_err)), "len_rel_err": float(np.mean(len_rel)),
-           "hand_amp_ratio": float(np.mean(amp_pred) / max(np.mean(amp_gt), 1e-8)),
            "length_source": "ground_truth" if gt_length else "predicted", "n": len(len_err)}
-    for part, values in local.items():           # accumulated cost, part-local coordinates
-        if values:
-            out[f"DTW_MPJPE2D_{part}"] = float(np.mean(values))
-    if "DTW_MPJPE2D_lhand" in out and "DTW_MPJPE2D_rhand" in out:
-        out["DTW_MPJPE2D_hand"] = (out["DTW_MPJPE2D_lhand"] + out["DTW_MPJPE2D_rhand"]) / 2
     if judge is not None:
         out["bt_bleu4"] = translation_scores(refs, bt_hyps, lang)["bleu4"]
-        out["bt_bleu4_gt_pose"] = translation_scores(refs, gt_hyps, lang)["bleu4"]
+    if diagnostics:
+        out["len_mae"] = float(np.mean(len_err))
+        out["len_rel_err"] = float(np.mean(len_rel))
+        out["hand_amp_ratio"] = float(np.mean(amp_pred) / max(np.mean(amp_gt), 1e-8))
+        for part, values in local.items():       # accumulated cost, part-local coordinates
+            if values:
+                out[f"DTW_MPJPE2D_{part}"] = float(np.mean(values))
+        if "DTW_MPJPE2D_lhand" in out and "DTW_MPJPE2D_rhand" in out:
+            out["DTW_MPJPE2D_hand"] = (out["DTW_MPJPE2D_lhand"] + out["DTW_MPJPE2D_rhand"]) / 2
+        if judge is not None:
+            out["bt_bleu4_gt_pose"] = translation_scores(refs, gt_hyps, lang)["bleu4"]
     return out, samples

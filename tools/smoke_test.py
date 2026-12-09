@@ -18,7 +18,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 
 from signflip.data import PART_JOINTS, PART_ORDER, build_dataset, collate, parts_from_keypoints, to_device  # noqa: E402
-from signflip.model import SignFLIP, checkpoint_state, load_checkpoint, span_mask  # noqa: E402
+from signflip.model import IMPL_VERSION, SignFLIP, checkpoint_state, load_checkpoint, span_mask  # noqa: E402
 
 RESULTS = []
 
@@ -139,7 +139,7 @@ def main():
           all(recon[p].shape == (B, T, PART_JOINTS[p], 2) for p in PART_ORDER))
     losses1, _ = stage_step(model, cfgs[1], 1, batch, ["pose_encoder", "pose_decoder"], ["mt5", "nar"])
     ck1 = os.path.join(args.out, "stage1.pth")
-    torch.save({"model": checkpoint_state(model, 1), "stage": 1, "cfg": cfgs[1]}, ck1)
+    torch.save({"model": checkpoint_state(model, 1), "stage": 1, "cfg": cfgs[1], "impl_version": IMPL_VERSION}, ck1)
     model.eval()
     with torch.no_grad():
         ref_feat = model.pose_encoder(batch["parts"])
@@ -161,7 +161,7 @@ def main():
     hyps = model2.eval().translate(batch, num_beams=2, max_new_tokens=20)
     check("stage2: beam search returns one string per clip", len(hyps) == B, hyps[0][:50])
     ck2 = os.path.join(args.out, "stage2.pth")
-    torch.save({"model": checkpoint_state(model2, 2), "stage": 2, "cfg": cfgs[2]}, ck2)
+    torch.save({"model": checkpoint_state(model2, 2), "stage": 2, "cfg": cfgs[2], "impl_version": IMPL_VERSION}, ck2)
 
     # ---------------------------------------------------------------- stage 3
     model3 = SignFLIP(cfgs[3])
@@ -173,8 +173,12 @@ def main():
     t_sd, s1_sd = model3.teacher_encoder.state_dict(), torch.load(ck1, map_location="cpu")["model"]
     check("stage3: teacher == Stage-1 pose encoder",
           all(torch.equal(v.cpu(), s1_sd["pose_encoder." + k]) for k, v in t_sd.items()))
-    losses3, groups = stage_step(model3, cfgs[3], 3, batch, ["nar", "mt5.encoder.block", "pose_decoder"],
-                                 ["teacher_encoder", "pose_encoder", "mt5.decoder", "mt5.lm_head", "mt5.shared"])
+    # The mT5 encoder is trained (paper Sec. 3.3). Its token embedding is the
+    # module mT5 shares with its decoder, so only the decoder's own blocks and
+    # the output head are expected to stay fixed.
+    losses3, groups = stage_step(model3, cfgs[3], 3, batch, ["nar", "mt5.encoder.block", "mt5.shared", "pose_decoder"],
+                                 ["teacher_encoder", "pose_encoder", "mt5.decoder.block", "mt5.decoder.final_layer_norm",
+                                  "mt5.lm_head"])
     lrs = {g["name"]: g["lr"] for g in groups}
     check("stage3: mT5 encoder / pose decoder at 1 % of the NAR learning rate",
           abs(lrs["mt5_encoder"] / lrs["nar"] - 0.01) < 1e-9 and abs(lrs["pose_decoder"] / lrs["nar"] - 0.01) < 1e-9, lrs)

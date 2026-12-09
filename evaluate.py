@@ -40,7 +40,10 @@ def main():
     ap.add_argument("--seed", type=int, default=42, help="subset seed, same default as train.py")
     ap.add_argument("--batch_size", type=int, default=16)
     ap.add_argument("--num_beams", type=int, default=4)
-    ap.add_argument("--gt_length", action="store_true")
+    ap.add_argument("--gt_length", action="store_true",
+                    help="NOT the paper's setting: generate with the reference length instead of the predicted one")
+    ap.add_argument("--diagnostics", action="store_true",
+                    help="also print values the paper does not report (length error, hand amplitude, ...)")
     ap.add_argument("--amp", default="none", choices=["none", "bf16"])
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--gpu_mem_fraction", type=float, default=0.0)
@@ -64,7 +67,8 @@ def main():
     else:
         judge = build(args.judge_ckpt, device)[0] if args.judge_ckpt else None
         record["judge_ckpt"] = args.judge_ckpt
-        scores, _ = eval_slg(model, loader, device, args.amp, judge=judge, gt_length=args.gt_length)
+        scores, _ = eval_slg(model, loader, device, args.amp, judge=judge, gt_length=args.gt_length,
+                             diagnostics=args.diagnostics)
     record.update(scores)
     print(json.dumps(record, ensure_ascii=False, indent=2))
     if args.out:
