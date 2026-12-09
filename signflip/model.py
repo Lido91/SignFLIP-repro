@@ -119,23 +119,17 @@ class PoseDecoder(nn.Module):
         return out
 
 
-def _sinusoid(length, dim):
-    pe = torch.zeros(length, dim)
-    pos = torch.arange(length, dtype=torch.float)[:, None]
-    div = torch.exp(torch.arange(0, dim, 2).float() * (-math.log(10000.0) / dim))
-    pe[:, 0::2] = torch.sin(pos * div)
-    pe[:, 1::2] = torch.cos(pos * div)
-    return pe
-
-
 class NARGenerator(nn.Module):
     """Text features [B,U,D] -> pose features [B,T,D] in one pass.
 
     [PAPER] Sec. 3.1/3.3: MLP length predictor on the text features, learnable
     initial tokens, cross-attention to the text features, non-autoregressive.
-    [ASSUME] depth/width/heads, log-length regression, query table size, and
-    that the length head reads detached text features (so the undocumented
-    length loss cannot change the gradients of Eq. 8).
+    [ASSUME] (needed to run, not described): a standard pre-norm transformer
+    decoder (self-attention, cross-attention, feed-forward) with a final norm
+    and linear layer; depth/width/heads; one learnable token per frame position;
+    the length MLP regresses log(frames) from mean-pooled text features, reads
+    them detached (so the length loss, which is not part of Eq. 8, cannot change
+    the gradients of Eq. 8) and starts at log(100) frames.
     """
 
     def __init__(self, d_model, layers=4, heads=8, ff=2048, dropout=0.1, max_len=256):
@@ -143,7 +137,6 @@ class NARGenerator(nn.Module):
         self.max_len = max_len
         self.queries = nn.Parameter(torch.zeros(max_len, d_model))
         nn.init.trunc_normal_(self.queries, std=0.02)
-        self.register_buffer("pos", _sinusoid(max_len, d_model), persistent=False)
         layer = nn.TransformerDecoderLayer(d_model, heads, ff, dropout, batch_first=True, norm_first=True)
         self.decoder = nn.TransformerDecoder(layer, layers)
         self.out_norm = nn.LayerNorm(d_model)
@@ -164,7 +157,7 @@ class NARGenerator(nn.Module):
 
     def forward(self, text_feat, text_mask, frame_valid):
         T = frame_valid.shape[1]
-        q = (self.queries[:T] + self.pos[:T]).unsqueeze(0).expand(frame_valid.shape[0], -1, -1)
+        q = self.queries[:T].unsqueeze(0).expand(frame_valid.shape[0], -1, -1)   # learnable initial tokens
         h = self.decoder(q.to(text_feat.dtype), text_feat,
                          tgt_key_padding_mask=~frame_valid,
                          memory_key_padding_mask=~text_mask)
@@ -401,7 +394,7 @@ class SignFLIP(nn.Module):
         pose = self.pose_decoder(self.nar(text_feat, text_mask, valid))
         parts = {}
         for part in PART_ORDER:
-            xy = pose[part].float().clamp(-1, 1)
+            xy = pose[part].float()
             full = torch.cat([xy, torch.ones_like(xy[..., :1])], dim=-1)
             parts[part] = full * valid[:, :, None, None]
         return {"parts": parts, "frame_valid": valid, "lengths": lengths, "texts": list(texts)}

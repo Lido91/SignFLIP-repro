@@ -112,6 +112,7 @@ CSLR / ISLR 迁移（Table 5、6）作为后续扩展，暂不做。
 | encoder 的关节身份编码、decoder 的另一种展开方式 | 没有 | 删除 |
 | 梯度裁剪 1.0 | Table 10 没有 | 设为 0 |
 | Stage 3 冻结共享词嵌入 | "mT5 encoder" 参与训练 | 默认不冻结 |
+| NAR 的可学习 token 上叠加的正弦位置编码；生成结果截断到 [-1,1] | "learnable initial tokens"；没有截断 | 删除（第二次核对时发现） |
 | SLG 评估默认输出里的长度误差、手部幅度、分部位 DTW、"真实 pose 过裁判" | §4.2 只报告 DTW、DTW-MJE、回译 BLEU-4 | 默认只输出这三项；其余要加 `--diagnostics` 才输出 |
 
 **保留（论文没写，但不定下来就无法运行），全部标为【复现假设】**：69 个关键点的索引与坐标归一化、关键点如何聚合成逐帧特征、decoder 如何展开回关键点、n、τ、NAR 的层数与宽度、长度预测的损失、最大帧数、label smoothing（取 0）、beam 数、DTW 与 DTW-MJE 的具体定义、回译模型的选择。
@@ -124,6 +125,71 @@ CSLR / ISLR 迁移（Table 5、6）作为后续扩展，暂不做。
 2. 用 Stage 3 模型在测试集文本上生成 pose（长度由模型自己预测，§3.1）。
 3. 生成的 pose 输入回译模型得到译文，与原句计算 BLEU-4（SacreBLEU，和 SLT 评估同一套计算）。
 4. 只报告 BLEU-4。
+
+### 1.6 逐条核对：代码与论文是否对得上（2026-12-09 第二次核对）
+
+核对范围：正文 §3、§4.1、§4.2、Fig. 2、附录 A–E，对照 `signflip/model.py`、`signflip/data.py`、`train.py`、`signflip/engine.py`、`signflip/metrics.py`、`configs/`。
+
+**A. 与论文原文一致**
+
+| 论文内容 | 出处 | 代码位置 |
+|---|---|---|
+| 133 个关键点取 69 个：每只手 21、身体 9、脸 18 | §3.1 | `data.py` 的四组索引 |
+| pose encoder 是三层空间 GCN，再投影到 mT5 隐层；pose decoder 与之对称 | §3.1、§3.2 | `PoseEncoder`、`PoseDecoder`（每层 = 图卷积 + BatchNorm + ReLU + 残差，时间核为 1） |
+| mT5-Base；mT5 encoder 同时处理文本和 pose 特征 | §3.1、§4.1 | `SignFLIP.__init__`、`_slt_inputs` |
+| Stage 1 只训练 pose encoder 和 decoder，mT5 冻结 | §3.2、Fig. 2 | `configure_stage(1)` |
+| 在 24 帧窗口里遮住连续 n 帧，用可学习 mask token | §3.2 | `span_mask`、`mask_token` |
+| p̂ = D(E(p_mask))，L_recon = SmoothL1(p̂, p) | 式 (1)(2) | `forward_stage1` |
+| 以冻结 LLM 的文本特征为锚点的 sign→text 对比损失，cos/τ | 式 (3)、Fig. 2 | `forward_stage1` |
+| L = L_recon + α·L_align，α = 0.05 | 式 (4)、附录 A | `forward_stage1`、`stage1.yaml` |
+| Stage 2 训练 pose encoder 和整个 mT5，pose decoder 冻结；自回归交叉熵；提示词 "Generate sentence for the feature:" | §3.3、式 (5)、Fig. 2 | `configure_stage(2)`、`forward_stage2` |
+| Stage 3：文本和提示词过 mT5 encoder → MLP 预测长度 → 可学习 token 与文本特征做 cross-attention → pose decoder | §3.1、§3.3 | `NARGenerator`、`forward_stage3`、`generate_pose` |
+| L_distill = (1−cos) + L2；L_hand 用相对手腕的坐标；L_SLG = L_recon + β·L_distill + γ·L_hand，β = 1.0，γ = 0.5 | 式 (6)(7)(8)、附录 A | `forward_stage3`、`stage3.yaml` |
+| 蒸馏的教师是"在重建任务上预训练的 pose encoder"，冻结 | §3.3、Fig. 2 | `load_teacher`（读 Stage 1 权重） |
+| Stage 3 训练 mT5 encoder、NAR、pose decoder；mT5 decoder 和 pose encoder 冻结 | Fig. 2 | `configure_stage(3)` |
+| mT5 encoder 和 pose decoder 的学习率是 NAR 的 1% | §3.3 | `configure_stage(3)`，冒烟测试有检查 |
+| batch 256/128/64，AdamW，lr 3e-4，weight decay 1e-4，β = (0.9, 0.999)，cosine decay，epoch 20/50/50 | Table 10 | `configs/stage{1,2,3}.yaml`、`train.py` |
+| SLT 用 SacreBLEU 的 BLEU 和 ROUGE-L | §4.2 | `metrics.py` |
+| SLG 报告 DTW、DTW-MJE、回译 BLEU-4；回译按 Saunders et al. 2020 | §4.2 | `engine.py: eval_slg` |
+
+**B. 论文没写、但必须定下来才能运行的选择（全部是假设）**
+
+| 选择 | 现在的做法 |
+|---|---|
+| 69 个关键点的具体索引、坐标归一化、缺失点处理 | 沿用 Uni-Sign：身体裁剪归一化，手相对手根、脸相对鼻尖；置信度 ≤ 0.3 的点置零 |
+| 输入是否带置信度；缺失点是否计入损失 | 输入 (x, y, 置信度)；缺失点不计入损失 |
+| 左右手是否共用 encoder | 共用（论文只写了 h、b、f 三组） |
+| GCN 的宽度、输入嵌入 | Linear(3→64)，64/128/256；decoder 128/64/64 → Linear(64→2) |
+| L×N_i×C 怎么变成逐帧特征；decoder 怎么展开回关键点 | 关键点平均后四组拼接再线性投影；decoder 每个关键点一个线性映射 |
+| 遮帧数 n；"24 帧窗口"的含义 | n = 8；把序列按 24 帧切窗，每窗遮 8 帧（也可能指只取 24 帧的片段，论文没说清） |
+| 重建损失是否只算被遮的帧 | 算全部有效帧（式 (2) 没有限制） |
+| 对比损失的温度、特征怎么聚合成一个向量 | τ = 0.07；按帧/按 token 平均 |
+| 提示词与 pose 特征的先后；目标最大长度；beam 数；label smoothing | 提示词在前；50 个 token；beam 4；不做 label smoothing |
+| Stage 2 的 50 个 epoch 怎么分给"大规模语料"和"目标数据集" | 未定（没有大规模语料，尚未执行） |
+| SLG 的提示词文字 | "Generate sign language pose for the sentence: "（论文只说有提示词） |
+| NAR 的结构 | 4 层 pre-norm transformer decoder（自注意力、cross-attention、前馈），8 头，前馈 2048，dropout 0.1，末尾 LayerNorm + 线性层；每帧一个可学习 token |
+| 长度预测怎么训练（式 (8) 里没有长度项） | MLP 回归 log(帧数)，SmoothL1，权重 1；读取 detach 后的文本特征；偏置初值 log(100) |
+| 训练时可学习 token 的个数 | 用真实帧数（逐帧损失需要对齐）；推理用预测帧数 |
+| 式 (6) 里 "L2" 的具体形式 | 均方误差 |
+| 最大帧数与超长片段 | 256 帧；训练随机抽帧（Stage 3 均匀抽帧），评估均匀抽帧 |
+| batch 是每卡还是合计；混合精度；warmup | 合计；fp32；无 warmup |
+| 模型选择 | Stage 1 看验证损失，Stage 2 看 dev BLEU-4，Stage 3 看 dev DTW |
+| BLEU 的分词；中文按字切分 | SacreBLEU 13a；中文按字（与 Uni-Sign 相同） |
+| DTW、DTW-MJE 的定义 | 自定：帧代价 = 关键点平均欧氏距离；DTW = 累计代价 ÷ 参考帧数；DTW-MJE = 累计代价 ÷ 对齐路径长度 |
+| 回译用哪个翻译模型 | 本实现的 Stage 2 权重 |
+
+**C. 对不上或做不到的**
+
+| 项目 | 情况 |
+|---|---|
+| DTW 与 DTW-MJE 的尺度 | 论文里两者相差约 360–490 倍（如 CSL-Daily 0.025 对 6.15e-5），我的两个定义只相差约 1.1 倍。说明至少有一个定义和论文不同，数值不可比 |
+| BLEURT（ASL 数据集） | 没有实现，环境里缺 `bleurt` 包 |
+| CSL-News、YouTube-ASL 预训练；Stage 2 "先大规模语料再目标数据集" | 本机没有这两套数据的 2D pose，未执行 |
+| Stage 1 的重建 DTW（Table 13 报告了） | 没有实现这项评估 |
+| CSLR、ISLR（Table 5、6） | 没有实现 |
+| 4 张 H100 | 本机是 L40S；配置文件里保留了论文的 batch，试跑用的是合计 64 |
+| 论文自身的矛盾 1 | encoder/decoder 只是空间 GCN（逐帧），却要求"根据上下文推断被遮住的帧" |
+| 论文自身的矛盾 2 | F^P 定义为 L×N_i×C（逐关键点），但送入 mT5、做蒸馏时又是逐帧特征 |
 
 ---
 
@@ -482,6 +548,8 @@ CSL-Daily 缩短试跑：`tools/run_reduced_csl.sh /data/hwu/SignFLIP_repo/out/r
 | SLT，test BLEU-4 / ROUGE-L（Stage 3 后） | 0.25 / 15.93 | 2.91 / 20.32 | — |
 | SLG，test：`dtw` / `dtw_mje`（预测长度） | 0.369 / 0.338 | 0.319 / 0.290 | 0.025 / 6.15e-5（定义与尺度未知，不可比） |
 | SLG，test：回译 BLEU-4 | 0.29 | 0.31 | 9.75 |
+
+**注意**：上表里依赖 Stage 3 的三行（Stage 3 后的 SLT、SLG 的 DTW、回译 BLEU-4）是在第二次核对（1.6）去掉"正弦位置编码"和"坐标截断"**之前**测的。去掉之后的 Stage 3 正在重跑，结果出来后会替换这三行。Stage 1、Stage 2 的行不受影响。
 
 解读：
 
