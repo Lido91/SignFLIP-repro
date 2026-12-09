@@ -1,0 +1,23 @@
+# Stage 1: masked pose reconstruction + sign-text pre-alignment.
+# [PAPER] = stated in the paper; [ASSUME] = not stated, our choice.
+train_data: OpenASL+How2Sign   # [ASSUME] paper: YouTube-ASL / CSL-News (not on this machine)
+eval_data: How2Sign
+eval_split: heldout            # [ASSUME] How2Sign val labels are missing locally
+max_length: 256                # [ASSUME] Uni-Sign default; paper gives no frame limit
+train_sample_mode: random      # [ASSUME] Uni-Sign frame subsampling for long clips
+batch_size: 256                # [PAPER] Table 10
+epochs: 20                     # [PAPER] Table 10
+lr: 3.0e-4                     # [PAPER] Table 10
+weight_decay: 1.0e-4           # [PAPER] Table 10
+betas: [0.9, 0.999]            # [PAPER] Table 10
+warmup_steps: 0                # [ASSUME] cosine decay only is stated
+grad_clip: 1.0                 # [ASSUME]
+amp: none                      # [ASSUME]
+alpha: 0.05                    # [PAPER] Appendix A
+mpm_window: 24                 # [PAPER] Sec. 3.2 / Table 13
+mpm_n: 8                       # [ASSUME] n is not given
+recon_masked_only: false       # [ASSUME] Eq. 2 has no restriction to masked frames
+temperature: 0.07              # [ASSUME] tau is not given
+temporal_layers: 3             # [ASSUME] see model.PoseEncoder
+hand_coord_scale: 2.0          # [ASSUME] loss/decoder work on hand coordinate x 2 (see REPRODUCTION.md 6.6)
+face_coord_scale: 10.0         # [ASSUME] same for the face x 10; must be identical in all three stages

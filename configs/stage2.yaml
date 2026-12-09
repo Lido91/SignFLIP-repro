@@ -1,0 +1,21 @@
+# Stage 2: SLT training (pose encoder + mT5).
+train_data: How2Sign           # large-corpus pass first: OpenASL (stand-in for YouTube-ASL)
+eval_data: How2Sign
+eval_split: heldout
+max_length: 256
+train_sample_mode: random
+batch_size: 128                # [PAPER] Table 10
+epochs: 50                     # [PAPER] Table 10 (split between large corpus / target not given)
+lr: 3.0e-4                     # [PAPER]
+weight_decay: 1.0e-4           # [PAPER]
+betas: [0.9, 0.999]            # [PAPER]
+warmup_steps: 0                # [ASSUME]
+grad_clip: 1.0                 # [ASSUME]
+amp: none                      # [ASSUME]
+slt_prompt: "Generate sentence for the feature: "   # [PAPER] Fig. 2 (Stage 2 panel)
+label_smoothing: 0.0           # [ASSUME] Eq. 5 is plain NLL (Uni-Sign uses 0.2)
+max_target_tokens: 50          # [ASSUME] Uni-Sign value
+num_beams: 4                   # [ASSUME] Uni-Sign value
+temporal_layers: 3
+hand_coord_scale: 2.0          # [ASSUME] loss/decoder work on hand coordinate x 2 (see REPRODUCTION.md 6.6)
+face_coord_scale: 10.0         # [ASSUME] same for the face x 10; must be identical in all three stages

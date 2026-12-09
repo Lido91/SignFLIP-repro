@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.pth
+*.log
+# the paper itself is not redistributed here; see the ACL Anthology link in REPRODUCTION.md
+SignFLIP.pdf
+.DS_Store
